@@ -1,0 +1,64 @@
+#cloud-config
+package_update: true
+package_upgrade: false
+
+packages:
+  - openjdk-17-jdk
+  - postgresql
+  - postgresql-contrib
+  - unzip
+  - wget
+
+runcmd:
+  # Enable and start PostgreSQL
+  - systemctl enable postgresql
+  - systemctl start postgresql
+
+  # Create SonarQube PostgreSQL database and user
+  - sudo -u postgres psql -c "CREATE DATABASE sonar;"
+  - sudo -u postgres psql -c "CREATE USER sonar WITH ENCRYPTED PASSWORD 'sonar';"
+  - sudo -u postgres psql -c "ALTER ROLE sonar SET client_encoding TO 'utf8';"
+  - sudo -u postgres psql -c "ALTER ROLE sonar SET default_transaction_isolation TO 'read committed';"
+  - sudo -u postgres psql -c "ALTER ROLE sonar SET timezone TO 'UTC';"
+  - sudo -u postgres psql -c "GRANT ALL PRIVILEGES ON DATABASE sonar TO sonar;"
+
+  # Download and install SonarQube 9.9.0 LTS
+  - wget -O /tmp/sonarqube.zip https://binaries.sonarsource.com/Distribution/sonarqube/sonarqube-9.9.0.65466.zip
+  - unzip /tmp/sonarqube.zip -d /tmp
+  - mv /tmp/sonarqube-9.9.0.65466 /opt/sonarqube
+
+  # Create sonar user and group
+  - groupadd sonar
+  - useradd -d /opt/sonarqube -g sonar sonar || true
+  - chown -R sonar:sonar /opt/sonarqube
+
+  # Configure SonarQube to use PostgreSQL
+  - sed -i 's|#sonar.jdbc.username=.*|sonar.jdbc.username=sonar|' /opt/sonarqube/conf/sonar.properties
+  - sed -i 's|#sonar.jdbc.password=.*|sonar.jdbc.password=sonar|' /opt/sonarqube/conf/sonar.properties
+  - sed -i 's|#sonar.jdbc.url=jdbc:postgresql.*|sonar.jdbc.url=jdbc:postgresql://localhost/sonar|' /opt/sonarqube/conf/sonar.properties
+
+  # Reload and start SonarQube service
+  - systemctl daemon-reload
+  - systemctl enable sonarqube
+  - systemctl start sonarqube
+
+write_files:
+  - path: /etc/systemd/system/sonarqube.service
+    permissions: "0644"
+    content: |
+      [Unit]
+      Description=SonarQube service
+      After=syslog.target network.target
+
+      [Service]
+      Type=forking
+      ExecStart=/opt/sonarqube/bin/linux-x86-64/sonar.sh start
+      ExecStop=/opt/sonarqube/bin/linux-x86-64/sonar.sh stop
+      User=sonar
+      Group=sonar
+      Restart=on-failure
+      LimitNOFILE=65536
+      LimitNPROC=4096
+
+      [Install]
+      WantedBy=multi-user.target
